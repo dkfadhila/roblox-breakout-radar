@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 import statistics
 import sys
 from typing import Any
@@ -13,7 +14,10 @@ MAX_TOTAL_VISITS = 25_000
 TARGET_VISITS = 100_000
 MAX_OUTPUT = 10
 MIN_SERIES_DAYS = 7
-BREAKOUT_THRESHOLD = 0.52
+BREAKOUT_THRESHOLD = 0.75
+
+INPUT_DIR = Path("/input")
+OUTPUT_DIR = Path("/output")
 
 
 def _get_field(record: dict[str, Any], keys: tuple[str, ...]) -> Any:
@@ -173,6 +177,8 @@ def _score_game(record: dict[str, Any]) -> tuple[str, float] | None:
         _get_field(
             record,
             (
+                "avg_session_min",
+                "avgSessionMin",
                 "avg_session_length",
                 "avgSessionLength",
                 "average_session_length",
@@ -210,7 +216,7 @@ def _score_game(record: dict[str, Any]) -> tuple[str, float] | None:
     earlier_med = statistics.median(series[:-3])
 
     # Baseline traction guard: ignore negligible traffic noise
-    if last3_med < 40.0 or w2_med < 30.0:
+    if last3_med < 200.0 or w2_med < 30.0:
         return None
 
     # 1. Sustained growth ratios (median-based to resist single-day spikes)
@@ -223,8 +229,8 @@ def _score_game(record: dict[str, Any]) -> tuple[str, float] | None:
     # Hard trend gate: must show real sustained upward trajectory that is still active
     if (
         slope <= 0.025
-        or slope_w2 < 0.015
-        or slope_last5 <= 0.0
+        or slope_w2 < 0.10
+        or slope_last5 < 0.06
         or week_ratio < 1.15
         or recent_lift < 1.15
     ):
@@ -316,8 +322,88 @@ def rank_games(payload: Any) -> list[str]:
     return [game_id for game_id, _ in ranked[:MAX_OUTPUT]]
 
 
+def _format_answer(ids: list[str]) -> str:
+    return json.dumps({"ranked": ids}, separators=(",", ":")) + "\n"
+
+
+def _write_answer(out_path: Path, ids: list[str]) -> None:
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(_format_answer(ids), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _is_under_input_dir(path: Path) -> bool:
+    try:
+        path.resolve().relative_to(INPUT_DIR.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _resolve_io(argv: list[str]) -> tuple[Path | None, Path | None, bool]:
+    """Resolve (input_path, output_path, abort_silently) from CLI args and /input."""
+    if len(argv) >= 2:
+        return Path(argv[0]), Path(argv[1]), False
+
+    if len(argv) == 1:
+        arg = argv[0]
+        if "/" not in arg and "\\" not in arg and not arg.endswith(".in"):
+            return INPUT_DIR / f"{arg}.in", OUTPUT_DIR / f"{arg}.out", False
+        in_path = Path(arg)
+        if _is_under_input_dir(in_path):
+            out_path = OUTPUT_DIR / f"{in_path.stem}.out"
+        elif in_path.suffix == ".in":
+            out_path = in_path.with_suffix(".out")
+        else:
+            out_path = in_path.with_name(f"{in_path.name}.out")
+        return in_path, out_path, False
+
+    if INPUT_DIR.is_dir():
+        try:
+            in_files = sorted(
+                p for p in INPUT_DIR.iterdir() if p.is_file() and p.suffix == ".in"
+            )
+        except OSError:
+            in_files = []
+        if len(in_files) == 1:
+            in_path = in_files[0]
+            return in_path, OUTPUT_DIR / f"{in_path.stem}.out", False
+        if len(in_files) > 1:
+            return None, None, True
+
+    return None, None, False
+
+
 def main() -> int:
-    raw_input = sys.stdin.read()
+    in_path, out_path, abort_silently = _resolve_io(sys.argv[1:])
+    if abort_silently:
+        return 0
+
+    if in_path is not None and out_path is not None:
+        try:
+            raw_input = in_path.read_text(encoding="utf-8-sig")
+        except OSError:
+            _write_answer(out_path, [])
+            return 0
+        if not raw_input or not raw_input.strip():
+            _write_answer(out_path, [])
+            return 0
+        try:
+            payload = json.loads(raw_input)
+        except (json.JSONDecodeError, ValueError):
+            _write_answer(out_path, [])
+            return 0
+        _write_answer(out_path, rank_games(payload))
+        return 0
+
+    # Fallback: stdin -> stdout JSON (local pipe testing only)
+    try:
+        raw_input = sys.stdin.read()
+    except OSError:
+        return 0
+    raw_input = raw_input.lstrip("\ufeff")
     if not raw_input or not raw_input.strip():
         return 0
     try:
@@ -325,9 +411,7 @@ def main() -> int:
     except (json.JSONDecodeError, ValueError):
         return 0
 
-    ids = rank_games(payload)
-    if ids:
-        sys.stdout.write("\n".join(ids) + "\n")
+    sys.stdout.write(_format_answer(rank_games(payload)))
     return 0
 
 

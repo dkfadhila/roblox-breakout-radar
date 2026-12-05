@@ -5,11 +5,11 @@ Ranks undervisited Roblox games (`total_visits < 25,000`) most likely to break p
 ## Usage
 
 ```bash
-python3 main.py < snapshot.json
+python3 main.py /input/p01.in /output/p01.out
 ```
 
-- **Input**: One JSON snapshot on `stdin` (top-level array or `{"games": [...]}` / `{"snapshot": [...]}` / `{"data": [...]}` wrapper, supporting both `snake_case` and `camelCase` field names).
-- **Output**: Ranked shortlist of at most 10 game IDs on `stdout`, one per line, best first. Only games clearing the breakout bar are emitted (quiet/flat snapshots may emit few or no IDs).
+- **Input**: One JSON snapshot file (e.g. `/input/<id>.in`, holding `{"snapshot_date": "YYYY-MM-DD", "games": [...]}` with fields `id`, `name`, `creator`, `visits`, `favorites`, `avg_session_min`, `days_since_release`, and `daily_visits`). Also accepts a single case id (`python3 main.py p01`), a single input path, auto-discovery of a single `/input/*.in` file when invoked with no arguments, or `stdin`/`stdout` JSON as a local fallback.
+- **Output**: UTF-8 JSON object `{"ranked": ["g123", ...]}` written to the output file (e.g. `/output/<id>.out`), containing at most 10 unique eligible game IDs (`visits < 25,000`), likeliest first. Quiet/flat snapshots may emit `{"ranked":[]}`.
 
 ## Scoring Summary
 
